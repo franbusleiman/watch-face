@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>brasas</title>
+<style>
+  body {
+    background: #0a0a0a;
+    color: #eee;
+    font-family: -apple-system, sans-serif;
+    max-width: 420px;
+    margin: 40px auto;
+    padding: 0 20px;
+  }
+  h1 { font-size: 18px; font-weight: 500; color: #EF9F27; }
+  .goal {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 0;
+    border-bottom: 1px solid #222;
+    font-size: 15px;
+  }
+  .goal input { width: 20px; height: 20px; accent-color: #EF9F27; }
+  .goal.done span { color: #EF9F27; }
+  #status { font-size: 12px; color: #888; margin-top: 20px; }
+  #setup {
+    display: none;
+    margin-top: 30px;
+    padding: 16px;
+    border: 1px solid #333;
+    border-radius: 8px;
+  }
+  #setup input {
+    width: 100%;
+    padding: 8px;
+    margin: 6px 0;
+    background: #111;
+    border: 1px solid #333;
+    color: #eee;
+    border-radius: 4px;
+    box-sizing: border-box;
+  }
+  button {
+    background: #EF9F27;
+    color: #000;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+</style>
+</head>
+<body>
+<h1>hoy</h1>
+<div id="goals"></div>
+<div id="status">cargando...</div>
+
+<div id="setup">
+  <p style="font-size:13px;color:#aaa">Configuración inicial (solo una vez, se guarda en este navegador):</p>
+  <input id="tokenInput" placeholder="GitHub token (scope: gist)">
+  <input id="gistIdInput" placeholder="Gist ID (dejar vacío para crear uno nuevo)">
+  <button onclick="saveConfig()">Guardar</button>
+</div>
+
+<script>
+// EDITÁ ESTA LISTA CON TUS OBJETIVOS REALES. Nadie más ve esto salvo vos.
+const GOAL_LABELS = [
+  "matemática",
+  "proyecto ML",
+  "inglés hablado",
+  "ejercicio",
+  "trabajo profundo"
+];
+
+let config = JSON.parse(localStorage.getItem('brasas_config') || 'null');
+let state = { date: todayStr(), goals: GOAL_LABELS.map(() => 0) };
+
+function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function saveConfig() {
+  const token = document.getElementById('tokenInput').value.trim();
+  const gistId = document.getElementById('gistIdInput').value.trim();
+  if (!token) { alert('Falta el token'); return; }
+  config = { token, gistId: gistId || null };
+  localStorage.setItem('brasas_config', JSON.stringify(config));
+  init();
+}
+
+async function init() {
+  if (!config) {
+    document.getElementById('setup').style.display = 'block';
+    document.getElementById('status').textContent = 'configurá el acceso abajo';
+    renderGoals();
+    return;
+  }
+  document.getElementById('setup').style.display = 'none';
+  await loadState();
+  renderGoals();
+}
+
+async function loadState() {
+  if (!config.gistId) {
+    document.getElementById('status').textContent = 'gist nuevo, sin datos aún';
+    return;
+  }
+  try {
+    const res = await fetch(`https://api.github.com/gists/${config.gistId}`, {
+      headers: { Authorization: `token ${config.token}` }
+    });
+    const data = await res.json();
+    const content = JSON.parse(data.files['brasas.json'].content);
+    if (content.date === todayStr()) {
+      state = content;
+    } else {
+      state = { date: todayStr(), goals: GOAL_LABELS.map(() => 0) };
+    }
+    document.getElementById('status').textContent = 'sincronizado';
+  } catch (e) {
+    document.getElementById('status').textContent = 'error al leer el gist: ' + e.message;
+  }
+}
+
+async function saveState() {
+  document.getElementById('status').textContent = 'guardando...';
+  const body = {
+    description: 'brasas - estado diario',
+    public: false,
+    files: { 'brasas.json': { content: JSON.stringify(state) } }
+  };
+  try {
+    const url = config.gistId
+      ? `https://api.github.com/gists/${config.gistId}`
+      : `https://api.github.com/gists`;
+    const method = config.gistId ? 'PATCH' : 'POST';
+    const res = await fetch(url, {
+      method,
+      headers: { Authorization: `token ${config.token}` },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!config.gistId) {
+      config.gistId = data.id;
+      localStorage.setItem('brasas_config', JSON.stringify(config));
+    }
+    document.getElementById('status').textContent = 'guardado';
+  } catch (e) {
+    document.getElementById('status').textContent = 'error al guardar: ' + e.message;
+  }
+}
+
+function renderGoals() {
+  const container = document.getElementById('goals');
+  container.innerHTML = '';
+  GOAL_LABELS.forEach((label, i) => {
+    const done = state.goals[i] === 1;
+    const row = document.createElement('div');
+    row.className = 'goal' + (done ? ' done' : '');
+    row.innerHTML = `<input type="checkbox" ${done ? 'checked' : ''} onchange="toggle(${i})"><span>${label}</span>`;
+    container.appendChild(row);
+  });
+}
+
+function toggle(i) {
+  state.goals[i] = state.goals[i] === 1 ? 0 : 1;
+  state.date = todayStr();
+  renderGoals();
+  saveState();
+}
+
+init();
+</script>
+</body>
+</html>
